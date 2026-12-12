@@ -13,7 +13,9 @@ void main() {
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
-        final temp = (await tester.runAsync(() => Directory.systemTemp.createTemp('editor-widget-')))!;
+        final temp = (await tester.runAsync(
+          () => Directory.systemTemp.createTemp('editor-widget-'),
+        ))!;
         final store = DraftStore(temp);
         await tester.runAsync(() => store.write('Δοκιμή.txt', 'Γεια σου 🙂'));
         await tester.runAsync(() async {
@@ -25,7 +27,10 @@ void main() {
         expect(find.byType(Image), findsOneWidget);
         expect(tester.takeException(), isNull);
         await tester.runAsync(() async {
-          await tester.enterText(find.byKey(const Key('document')), 'Νέα ιστορία 🙂');
+          await tester.enterText(
+            find.byKey(const Key('document')),
+            'Νέα ιστορία 🙂',
+          );
           await Future<void>.delayed(const Duration(milliseconds: 650));
         });
         await tester.pump();

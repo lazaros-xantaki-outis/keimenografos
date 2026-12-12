@@ -50,6 +50,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Install archive support on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: choco install unzip --no-progress -y
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.50.3'
