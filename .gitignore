@@ -58,3 +58,6 @@ app.*.map.json
 .env
 *.p12
 *.mobileprovision
+
+# Kotlin compiler cache
+.kotlin/
