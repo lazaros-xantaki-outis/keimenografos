@@ -1,0 +1,121 @@
+name: Native builds
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.3'
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
+      - run: cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined packages/editor_core/src/editor_core.c packages/editor_core/src/test_core.c -o /tmp/core-test && /tmp/core-test
+  native:
+    name: ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: android
+            os: ubuntu-24.04
+          - platform: linux
+            os: ubuntu-24.04
+          - platform: windows
+            os: windows-latest
+          - platform: macos
+            os: macos-latest
+          - platform: ios
+            os: macos-latest
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.3'
+          cache: true
+      - if: matrix.platform == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libstdc++-12-dev
+      - run: flutter pub get
+      - run: mkdir -p out
+      - name: Android release APK
+        if: matrix.platform == 'android' && github.event_name != 'pull_request'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/keimenografos.jks"
+          export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/keimenografos.jks"
+          flutter build apk --release
+          cp build/app/outputs/flutter-apk/app-release.apk out/keimenografos-android.apk
+      - name: Android development check
+        if: matrix.platform == 'android' && github.event_name == 'pull_request'
+        run: flutter build apk --debug
+      - name: Linux app
+        if: matrix.platform == 'linux'
+        run: |
+          flutter build linux --release
+          tar -czf out/keimenografos-linux-x64.tar.gz -C build/linux/x64/release/bundle .
+      - name: Windows app
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          flutter build windows --release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath out/keimenografos-windows-x64.zip
+      - name: macOS app
+        if: matrix.platform == 'macos'
+        run: |
+          flutter build macos --release
+          ditto -c -k --sequesterRsrc --keepParent build/macos/Build/Products/Release/Keimenografos.app out/keimenografos-macos.zip
+      - name: iOS unsigned device app
+        if: matrix.platform == 'ios'
+        run: |
+          flutter build ios --release --no-codesign
+          ditto -c -k --sequesterRsrc --keepParent build/ios/iphoneos/Runner.app out/keimenografos-ios-unsigned.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: keimenografos-${{ matrix.platform }}
+          path: out/*
+          if-no-files-found: ${{ github.event_name == 'pull_request' && matrix.platform == 'android' && 'ignore' || 'error' }}
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [checks, native]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: keimenografos-*
+          path: release
+          merge-multiple: true
+      - name: Publish native binaries
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          printf '%s\n' 'Native apps with the supplied photograph embedded by default.' '' 'Android APK uses a persistent release signature. Windows ZIP includes runtime DLLs; extract the whole archive. Linux requires GTK3. macOS is not notarized. iOS is an unsigned device build and requires Apple signing/provisioning before installation.' > notes.txt
+          gh release create "$RELEASE_TAG" release/* --title "Κειμενογράφος $RELEASE_TAG" --notes-file notes.txt
